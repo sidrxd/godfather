@@ -1,0 +1,611 @@
+/* ============================================================================
+ * GODFATHER launcher: the Faceplate frame.
+ *
+ *   title strip   wordmark, support link, version, window controls (drag region)
+ *   key row       five function keys, one latched with its pip lit
+ *   canvas        the selected module, scrolls
+ *   deck          status readout, Prepare Shaders, the yellow Play key
+ *
+ * Loaded after style.css. Sizes are for a 1040x700 window; with a fixed UI
+ * scale the page can be as small as about 630x430, handled at the bottom.
+ * ============================================================================ */
+
+.app-frame {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--g3);
+  box-shadow: inset 0 0 0 1px var(--g0);
+}
+
+.app-frame.is-maximized {
+  box-shadow: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * Title strip
+ * ------------------------------------------------------------------------ */
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding-inline-start: 16px;
+}
+
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.wordmark .logo {
+  flex: none;
+  height: 20px;
+  aspect-ratio: 1230 / 216;
+  /* The drag region is the .wordmark itself, so let pointer events fall through to it. */
+  pointer-events: none;
+}
+
+.logo-seal {
+  fill: var(--accent);
+}
+
+.logo-name {
+  fill: var(--ink);
+}
+
+.title-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.strip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.strip-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.strip-btn:hover:not(:disabled) {
+  background: var(--g5);
+  color: var(--ink);
+}
+
+.rail-update-ver {
+  color: var(--ink-2);
+  font-weight: 650;
+}
+
+.rail-update-btn.has-update {
+  color: var(--ink);
+}
+
+.win-controls {
+  display: flex;
+  align-self: stretch;
+}
+
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  color: var(--ink-2);
+}
+
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+}
+
+.win-btn:hover {
+  background: var(--g5);
+  color: var(--ink);
+}
+
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+/* ---------------------------------------------------------------------------
+ * Function keys
+ * ------------------------------------------------------------------------ */
+
+.keys {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 14px 14px;
+  border-bottom: 1px solid var(--g0);
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 7px;
+  background: var(--g5);
+  box-shadow: var(--key-shadow);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: background-color var(--detent), transform var(--detent);
+}
+
+.nav-item > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.nav-item:hover {
+  background: var(--g6);
+  color: var(--ink);
+}
+
+.nav-led {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--g1);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6);
+}
+
+.nav-item[aria-selected="true"] {
+  background: var(--g7);
+  box-shadow: var(--key-shadow-down);
+  color: var(--ink);
+  transform: translateY(1px);
+}
+
+.nav-item[aria-selected="true"] .nav-led {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-meta {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+.nav-meta:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.nav-pill {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--g1);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------------------
+ * Canvas
+ * ------------------------------------------------------------------------ */
+
+.canvas {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.canvas-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 22px 24px 30px;
+}
+
+.canvas.is-console {
+  display: flex;
+  overflow: hidden;
+}
+
+.canvas.is-console .canvas-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding-bottom: 18px;
+}
+
+.canvas.is-console #pane {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.page-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 18px;
+  padding-inline: 2px;
+}
+
+.page-title {
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 680;
+  font-stretch: 106%;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.page-meta {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* notices and the update plate sit between the head and the module */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 11px 10px 11px 14px;
+}
+
+html[dir="rtl"] .notice {
+  padding: 11px 14px 11px 10px;
+}
+
+.notice::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  box-shadow: 0 0 0 2px var(--g1);
+}
+
+.notice.error {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent), 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.notice.error::before {
+  background: var(--danger);
+}
+
+.notice-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notice-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--ink-3);
+}
+
+.notice-close svg {
+  width: 12px;
+  height: 12px;
+}
+
+.notice-close:hover {
+  background: var(--g5);
+  color: var(--ink);
+}
+
+.update-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+}
+
+.update-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.update-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.update-banner-copy strong {
+  font-weight: 650;
+}
+
+.update-banner-copy small {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.update-banner-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Deck
+ * ------------------------------------------------------------------------ */
+
+.actionbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--g0);
+  background: var(--g2);
+}
+
+/* the readout window */
+.foot-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 7px;
+  background: var(--g1);
+  box-shadow: var(--well-shadow), 0 1px 0 var(--edge);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  font-stretch: 104%;
+}
+
+.foot-status:hover {
+  background: var(--g2);
+}
+
+.rail-status-text,
+.live-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-chip {
+  display: flex;
+  min-width: 0;
+}
+
+.foot-status:has(.live-chip:not([hidden])) > .rail-status-text {
+  display: none;
+}
+
+.actionbar .btn {
+  height: 44px;
+  border-radius: 7px;
+}
+
+/* the Play key: the one yellow cap */
+.btn-launch,
+.btn-launch.primary {
+  background: var(--accent);
+  box-shadow: var(--key-shadow);
+  color: var(--accent-ink);
+}
+
+.btn-launch.primary:hover:not(:disabled) {
+  background: var(--accent-hi);
+}
+
+.btn-launch:disabled {
+  background: var(--g4);
+  box-shadow: none;
+  color: var(--ink-3);
+}
+
+.btn-launch {
+  min-width: 168px;
+  padding: 0 22px;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 760;
+  font-stretch: 118%;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+html[dir="rtl"] .btn-launch {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 14px;
+}
+
+.btn-launch svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Running: the label stays ink (10:1); the red lives in the stop square,
+ * a shape that needs 3:1 and gets 3.9:1 (3.3:1 on hover). */
+.btn-launch.is-running {
+  background: var(--g6);
+  box-shadow: var(--key-shadow);
+  color: var(--ink);
+}
+
+.btn-launch.is-running svg {
+  color: var(--danger);
+}
+
+.btn-launch.is-running:hover:not(:disabled) {
+  background: var(--g7);
+}
+
+/* ---------------------------------------------------------------------------
+ * Small and short pages (fixed UI scale in a small window)
+ * ------------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
+  .nav-item {
+    gap: 8px;
+    padding: 0 11px;
+  }
+
+  .canvas-inner {
+    padding-inline: 18px;
+  }
+
+  .setting-control-cell.wide .select-wrap,
+  #quick-resolution {
+    width: 200px;
+  }
+}
+
+@media (max-width: 780px) {
+  .keys {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+
+  .nav-item {
+    gap: 7px;
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+
+  .nav-item > svg {
+    display: none;
+  }
+
+  /* keep the accessible name while only the icon shows */
+  .strip-btn.support span,
+  .rail-update-label,
+  .actionbar .btn:not(.btn-launch) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .actionbar .btn:not(.btn-launch) {
+    width: 44px;
+    padding: 0;
+  }
+
+  .btn-launch {
+    min-width: 128px;
+  }
+
+  .setting-row,
+  .quick-item,
+  .runtime-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .setting-control-cell,
+  .quick-pair,
+  .runtime-actions,
+  .kb-pills {
+    justify-content: flex-start;
+  }
+
+  .setup-row .runtime-actions {
+    align-items: flex-start;
+  }
+
+  .shader-counters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .facts-bar .fact-item {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-height: 600px) {
+  .titlebar {
+    height: 32px;
+  }
+
+  .keys {
+    padding-bottom: 10px;
+  }
+
+  .nav-item {
+    height: 36px;
+  }
+
+  .canvas-inner {
+    padding-top: 16px;
+  }
+
+  .page-head {
+    margin-bottom: 12px;
+  }
+
+  .page-title {
+    font-size: 19px;
+  }
+
+  .actionbar {
+    padding-block: 8px;
+  }
+
+  .foot-status,
+  .actionbar .btn {
+    height: 38px;
+  }
+}

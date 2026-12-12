@@ -1,0 +1,49 @@
+/target/
+/dist/
+/Run-Bench.ps1
+node_modules/
+/apps/launcher/src-tauri/target/
+/apps/launcher/dist/
+/launcher/src-tauri/target/
+/launcher/dist/
+
+*.log
+*.part
+*.zip
+*.dll
+*.exe
+*.pdb
+*.dmp
+*.mdmp
+*.rpf
+*.xvd
+*.xs
+
+# Local runtime downloads and game-derived data.
+/D3D12/
+/dlss/
+/fsr/
+/streamline/
+/sdl3-license.txt
+/.cache/
+/cache/
+/data/
+/dumps/
+/game/
+/logs/
+/saves/
+/storage/
+
+# Notes and design-tool files stay local: of the Markdown files, only READMEs are tracked.
+*.md
+!README.md
+/.impeccable/
+
+# Kept locally, not in the repository: a game screenshot, retired shaders, and logo
+# presentation, renders, icons and drafts. The logo's source is brand/logo/svg and kit.py.
+/.github/assets/
+/shaders/disabled/
+/brand/board/
+/brand/logo/png/
+/brand/logo/icons/
+/brand/concepts/
