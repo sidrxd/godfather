@@ -1,0 +1,89 @@
+name: Release
+
+# Push a tag such as v1.0.0 to build and publish that version. The tag must match the
+# version in the launcher manifests (build-release.ps1 checks those agree), and should be
+# annotated: its message becomes the release notes. The launcher's auto-update reads the
+# latest release, so a release always carries godfather-win64.zip and SHA256SUMS.txt.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and publish, such as v1.0.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: powershell
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Check the tag matches the version
+        run: |
+          $version = (Get-Content -Raw launcher\package.json | ConvertFrom-Json).version
+          if ($env:TAG -cne "v$version") { throw "Tag $env:TAG does not match version $version." }
+          # (no BOM: Windows PowerShell's Out-File -Encoding utf8 would write one)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "VERSION=$version`n")
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pnpm
+        run: npm install --global pnpm@11.21.0
+
+      - name: Install NSIS if the image lacks it
+        run: |
+          $found = (Get-Command makensis.exe -ErrorAction SilentlyContinue) -or
+            (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") -or (Test-Path "$env:ProgramFiles\NSIS\makensis.exe")
+          if (-not $found) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Installing NSIS failed.' }
+          }
+
+      - name: Build the release
+        run: |
+          .\scripts\build-release.ps1 -TargetDir "$env:RUNNER_TEMP\target"
+          if (-not $?) { throw 'build-release.ps1 failed.' }
+
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # gh writes to stderr; with Stop, Windows PowerShell would turn that into a failure.
+          $ErrorActionPreference = 'Continue'
+          $assets = @('dist\godfather-win64.zip', 'dist\GODFATHER-Setup.exe', 'dist\SHA256SUMS.txt')
+          foreach ($asset in $assets) { if (-not (Test-Path $asset)) { throw "Missing $asset." } }
+          # The annotated tag's message is the release notes. checkout can leave the tag
+          # lightweight, so fetch it again first. (gh's --notes-from-tag refuses --repo.)
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          git fetch --force --no-tags origin "refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
+          $notes = ((git tag --list --format='%(contents)' $env:TAG) -join "`n").Trim()
+          if (-not $notes) { throw "Tag $env:TAG has no message to use as release notes." }
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.md", $notes)
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @assets --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $env:TAG @assets --repo $env:GITHUB_REPOSITORY --title "GODFATHER $env:VERSION" --notes-file "$env:RUNNER_TEMP\notes.md" --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }

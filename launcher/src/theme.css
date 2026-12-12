@@ -1,0 +1,91 @@
+/* ============================================================================
+ * GODFATHER launcher: Faceplate tokens.
+ *
+ * The window is one flat graphite device. Neutrals come from one stepped
+ * ramp (g0 deepest cut .. g8 strongest edge); nothing in between. Print is
+ * silkscreen ink in three strengths. Colour means state, never decoration:
+ * yellow is the Play key and "selected", green/orange/red are lights.
+ * ============================================================================ */
+
+@font-face {
+  font-family: Archivo;
+  src: url(./fonts/archivo-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* graphite ramp */
+  --g0: #0b0c0e; /* cut lines, seams */
+  --g1: #111214; /* readouts, deep wells */
+  --g2: #16171a; /* wells */
+  --g3: #1c1e21; /* the faceplate */
+  --g4: #222428; /* plates fixed onto the faceplate */
+  --g5: #2a2d32; /* key caps */
+  --g6: #32353b; /* key caps, hover */
+  --g7: #3c4047; /* key caps, latched */
+  --g8: #4c5058; /* strong edges, fader caps */
+
+  /* silkscreen print */
+  --ink: #ece9e2;
+  --ink-2: #b0b4ba;
+  --ink-3: #8b9098;
+
+  /* lights */
+  --accent: #f2c94c;
+  --accent-hi: #f8d872;
+  --accent-ink: #1b1607;
+  --ok: #5fd38d;
+  --warn: #f2994a;
+  --danger: #f06262;
+
+  /* the lit top edge of a key and the shadow under it */
+  --edge: rgb(255 255 255 / 0.06);
+  --key-shadow: inset 0 1px 0 var(--edge), 0 1px 2px rgb(0 0 0 / 0.45);
+  --key-shadow-down: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 0 0 rgb(0 0 0 / 0);
+  --well-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+  --hairline: rgb(255 255 255 / 0.045);
+
+  --r-key: 6px;
+  --r-plate: 9px;
+
+  /* motion moves in detents: short and linear */
+  --detent: 90ms linear;
+
+  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Segoe UI Mono", monospace;
+
+  /* silkscreen labels */
+  --silk-size: 10.5px;
+  --silk-track: 0.14em;
+  --silk-case: uppercase;
+  --silk-stretch: 118%;
+}
+
+:root[lang="zh-CN"],
+:root[lang="zh-TW"] {
+  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  --silk-size: 12px;
+  --silk-track: 0.04em;
+}
+
+:root[lang="ko"] {
+  --font-sans: Archivo, "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  --silk-size: 12px;
+  --silk-track: 0.04em;
+}
+
+html[dir="rtl"] {
+  /* Archivo covers Latin only: the wordmark and numbers. Arabic uses local faces. */
+  --font-sans: "Segoe UI", "Noto Sans Arabic", Tahoma, Arial, system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Segoe UI", "Noto Sans Arabic", Tahoma, monospace;
+  --silk-size: 12.5px;
+  --silk-track: 0;
+  --silk-case: none;
+  --silk-stretch: 100%;
+}

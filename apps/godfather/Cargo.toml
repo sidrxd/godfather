@@ -1,0 +1,52 @@
+[package]
+name = "godfather"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "godfather"
+path = "src/main.rs"
+
+[dependencies]
+godfather-core.workspace = true
+godfather-pe.workspace = true
+godfather-loader.workspace = true
+godfather-hle.workspace = true
+godfather-shader = { workspace = true, features = ["host"] }
+godfather-game.workspace = true
+# Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
+godfather-gpu.workspace = true
+mimalloc.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+godfather-tracy.workspace = true
+godfather-ultrawide.workspace = true
+tracing.workspace = true
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "godfather-core/diagnostics",
+    "godfather-gpu/diagnostics",
+    "godfather-hle/diagnostics",
+    "godfather-loader/diagnostics",
+    "godfather-shader/diagnostics",
+]
+# A Tracy profiler client (`godfather-tracy`): zones, frame marks, plots and
+# thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
+# release and diag builds.
+tracy = ["godfather-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`godfather-gpu` `aftermath.rs`, `GODFATHER_AFTERMATH`): built only
+# when asked for (`--features aftermath`).
+aftermath = ["godfather-hle/aftermath"]
+
+[lints]
+workspace = true
