@@ -41,6 +41,22 @@
 //!
 //! What was given up is counted in every build and said with the account's
 //! line ([`line`]).
+//!
+//! **The residency priorities.** Past the budget the system keeps some of
+//! the process's memory in the PC's, where the card reads and writes it
+//! over the bus, and it moves the objects of the lowest residency priority
+//! there first. On a card under [`SHARE_UNDER`] the memory each frame writes
+//! and reads all over is asked to stay on the card ([`residency_priority`]):
+//! the title's render, depth and shader-written textures, frame
+//! generation's, the sharpening's and Ray Reconstruction's, the fed
+//! graphics heap and the binding memory. What streams (textures, geometry)
+//! and the title memory copies keep the default, so they are what goes to
+//! the PC first. Left at the default, the alias pool's heap was the first
+//! to go, and the wait for the card stayed at about 100 ms a frame
+//! (`crate::poolheap`, #4650: 25.9 to 7.7 fps); its heaps stay that
+//! module's to set. A run on a 4 GB card (budget 3367 MB) held 5.6 GB in
+//! the world, and some 4.1 GB of that is no streaming's: what is left out
+//! cannot be chosen by thinning alone, only which of it waits on the bus.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -444,6 +460,9 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         card_mb = mb(f.used),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
+        // What [`residency_priority`] asked to keep on the card (the alias
+        // pool's own not with it).
+        high_mb = mb(crate::hostmem::high_bytes()),
         heaps_mb = mb(heaps),
         taken_mb = mb(taken),
         kept_mb = mb(crate::mips::kept_bytes()),
@@ -572,6 +591,60 @@ pub(crate) fn tight_budget() -> bool {
         Some(&tight) => tight,
         None => figures().is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
     }
+}
+
+/// The residency priority the system is asked to give `pool`'s memory on
+/// the card (module comment, "The residency priorities"); `target`: a
+/// texture the card renders to, writes as depth or writes from shaders.
+/// `None`: left at the system's default, `D3D12_RESIDENCY_PRIORITY_NORMAL`.
+///
+/// HIGH is kept to what each frame writes or reads all over, so that it
+/// fits the budget with room to spare (a priority the whole of the memory
+/// has orders nothing): on the 4 GB card's run, 1.5 GB of 3.4 at most,
+/// with the alias pool.
+pub(crate) fn residency_priority(
+    pool: Pool,
+    target: bool,
+) -> Option<windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY> {
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_HIGH as HIGH;
+    match pool {
+        // The title's other texture objects are read where they are
+        // sampled, a few levels of them at a time, as streamed textures are.
+        Pool::Textures => target.then_some(HIGH),
+        Pool::FrameGen | Pool::Sharpen | Pool::RayReconstruction | Pool::FedHeap | Pool::Bind => Some(HIGH),
+        // `crate::poolheap` sets its own (`GODFATHER_RESIDENCY_ALIAS_POOL`).
+        Pool::AliasPool => None,
+        // What goes to the PC's memory first. Ray tracing's structures are
+        // as large as a pool that streams and read by a few passes.
+        Pool::Streamed | Pool::Geometry | Pool::Copies | Pool::RayTracing => None,
+        // In the PC's memory, or not the frame's.
+        Pool::Upload | Pool::ReadBack | Pool::Diagnostics => None,
+    }
+}
+
+/// Whether [`residency_priority`] is asked for: on a card under
+/// [`SHARE_UNDER`] (above it the system has no need to choose), unless
+/// `GODFATHER_RESIDENCY_PRIORITIES` is `0`. Said once, when first asked
+/// with figures.
+pub(crate) fn priorities_apply() -> bool {
+    static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    tight_budget()
+        && *WANTED.get_or_init(|| {
+            let on = priorities_wanted(std::env::var_os("GODFATHER_RESIDENCY_PRIORITIES").as_deref());
+            tracing::info!(
+                on,
+                "card memory: render targets, frame generation and binding memory asked to stay on the card (HIGH \
+                 residency priority); streamed textures, geometry and copies go to the PC's memory first past the \
+                 budget (GODFATHER_RESIDENCY_PRIORITIES=0 turns it off)"
+            );
+            on
+        })
+}
+
+/// `GODFATHER_RESIDENCY_PRIORITIES`' value `v`: unset or anything but `0`
+/// is on.
+fn priorities_wanted(v: Option<&std::ffi::OsStr>) -> bool {
+    v.is_none_or(|v| v.to_str().map(str::trim) != Some("0"))
 }
 
 /// The budget under which the alias pool's host copies share memory
@@ -788,5 +861,62 @@ mod tests {
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
+    }
+
+    #[test]
+    fn what_each_frame_writes_stays_and_what_streams_goes_first() {
+        use windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_HIGH as HIGH;
+        // Render, depth and shader-written textures; not the ones sampled.
+        assert_eq!(residency_priority(Pool::Textures, true), Some(HIGH));
+        assert_eq!(residency_priority(Pool::Textures, false), None);
+        for pool in [Pool::FrameGen, Pool::Sharpen, Pool::RayReconstruction, Pool::FedHeap, Pool::Bind] {
+            assert_eq!(residency_priority(pool, false), Some(HIGH), "{pool:?}");
+        }
+        // The default for what the system moves first, whatever its flags.
+        for pool in [Pool::Streamed, Pool::Geometry, Pool::Copies, Pool::RayTracing, Pool::Upload, Pool::ReadBack, Pool::Diagnostics] {
+            assert_eq!(residency_priority(pool, true), None, "{pool:?}");
+        }
+        // The alias pool's heaps are `crate::poolheap`'s to set.
+        assert_eq!(residency_priority(Pool::AliasPool, true), None);
+    }
+
+    #[test]
+    fn what_is_kept_on_the_card_fits_the_4_gb_cards_budget() {
+        // The card's pools in the world on a 4 GB card (13 Dec 2026, the
+        // last summary of a 16-minute run), in MB; the texture objects
+        // counted whole, as if every one were a target.
+        const RUN: [(Pool, u64); 10] = [
+            (Pool::Copies, 1096),
+            (Pool::Textures, 763),
+            (Pool::Geometry, 668),
+            (Pool::Streamed, 604),
+            (Pool::AliasPool, 386),
+            (Pool::RayTracing, 249),
+            (Pool::FedHeap, 174),
+            (Pool::Bind, 165),
+            (Pool::FrameGen, 37),
+            (Pool::Sharpen, 16),
+        ];
+        let f = Figures { budget: 3367 << 20, system: 3367 << 20, used: 5608 << 20 };
+        let kept: u64 = RUN
+            .iter()
+            .filter(|&&(pool, _)| pool == Pool::AliasPool || residency_priority(pool, true).is_some())
+            .map(|&(_, mb)| mb << 20)
+            .sum();
+        // With the alias pool, under half the target: the rest of the
+        // budget is left for the driver's own and what streams.
+        assert!(kept < f.target() / 2, "{} MB kept of a {} MB target", kept >> 20, f.target() >> 20);
+        // And what streams is never among it.
+        assert!(RUN.iter().all(|&(pool, _)| class(pool) != Class::TitleDemand || residency_priority(pool, true).is_none()));
+    }
+
+    #[test]
+    fn residency_priorities_are_on_unless_turned_off() {
+        use std::ffi::OsStr;
+        assert!(priorities_wanted(None));
+        assert!(priorities_wanted(Some(OsStr::new("1"))));
+        assert!(priorities_wanted(Some(OsStr::new(""))));
+        assert!(!priorities_wanted(Some(OsStr::new("0"))));
+        assert!(!priorities_wanted(Some(OsStr::new(" 0 "))));
     }
 }

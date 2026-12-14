@@ -26,7 +26,10 @@
 //!   those heaps is free space.
 //!
 //! What is done with the account, the card's budget and what each pool
-//! gives up for it, is `crate::cardmem`; its figures end the line.
+//! gives up for it, is `crate::cardmem`; its figures end the line. The
+//! residency priority of a committed resource or a heap on the card is
+//! given here as it is counted ([`prioritize`]), by
+//! `crate::cardmem::residency_priority`.
 //!
 //! So the pools on the card and the free space of the layer's heaps there
 //! are the card's memory the layer took. The system's count of the card's
@@ -191,7 +194,15 @@ pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3
         // SAFETY: a plain query on a live device.
         unsafe { host.device.GetResourceAllocationInfo(0, &[desc]).SizeInBytes }
     };
-    tag(resource, pool, place_of(heap), bytes);
+    let target = desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
+        && (desc.Flags
+            & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+                | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
+            .0
+            != 0;
+    let high = prioritize(resource, pool, place_of(heap), target);
+    tag(resource, pool, place_of(heap), bytes, high);
 }
 
 /// `heap`, made for `pool` and used whole by it, is counted into it until
@@ -199,7 +210,59 @@ pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3
 pub(crate) fn heap(pool: Pool, heap: &ID3D12Heap) {
     // SAFETY: a plain query of a live heap.
     let desc = unsafe { heap.GetDesc() };
-    tag(heap, pool, place_of(&desc.Properties), desc.SizeInBytes);
+    let high = prioritize(heap, pool, place_of(&desc.Properties), false);
+    tag(heap, pool, place_of(&desc.Properties), desc.SizeInBytes, high);
+}
+
+/// Bytes alive that [`prioritize`] asked the system to keep on the card.
+static HIGH: AtomicU64 = AtomicU64::new(0);
+
+/// The bytes [`prioritize`] asked to keep on the card, alive now.
+pub(crate) fn high_bytes() -> u64 {
+    HIGH.load(Ordering::Relaxed)
+}
+
+/// Gives `object`, a committed resource or a heap made for `pool` at
+/// `place`, the residency priority `crate::cardmem::residency_priority`
+/// names, where that is asked for (`crate::cardmem::priorities_apply`);
+/// whether it was given. `target`: a texture the card renders to, writes
+/// as depth or writes from shaders. Never for a placed resource, which
+/// goes by its heap's (D3D12 refuses one of its own: `crate::mips`).
+fn prioritize(object: &ID3D12Pageable, pool: Pool, place: Place, target: bool) -> bool {
+    if place != Place::Card {
+        return false;
+    }
+    let Some(priority) = crate::cardmem::residency_priority(pool, target) else {
+        return false;
+    };
+    if !crate::cardmem::priorities_apply() {
+        return false;
+    }
+    // Kept once there is one; not before the host is (no figures then).
+    static DEVICE: OnceLock<ID3D12Device1> = OnceLock::new();
+    let device = match DEVICE.get() {
+        Some(device) => device,
+        None => {
+            let Some(device) = crate::host::host().and_then(|h| h.device.cast::<ID3D12Device1>().ok()) else {
+                return false;
+            };
+            DEVICE.get_or_init(|| device)
+        }
+    };
+    let objects = [Some(object.clone())];
+    let priorities = [priority];
+    // SAFETY: one live object of the device's, a committed resource or a
+    // heap, and its priority.
+    match unsafe { device.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) } {
+        Ok(()) => true,
+        Err(e) => {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                tracing::warn!(error = %e, pool = pool.name(), "card memory: a residency priority was refused (said once)");
+            }
+            false
+        }
+    }
 }
 
 /// A heap of `crate::heaps`' of `bytes` was made at `place`;
@@ -227,13 +290,16 @@ pub(crate) fn piece_back(pool: Pool, place: Place, bytes: u64) {
 }
 
 /// Counts `bytes` at `place` into `pool` until the host destroys `object`.
-fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
-    let tag = Box::into_raw(Box::new(Tag { methods: &METHODS, refs: AtomicU32::new(1), pool, place, bytes }));
+fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64, high: bool) {
+    let tag = Box::into_raw(Box::new(Tag { methods: &METHODS, refs: AtomicU32::new(1), pool, place, bytes, high }));
     // SAFETY: a COM object of ours, its first field its method table; the
     // `IUnknown` made here owns the reference it was made with.
     let unknown = unsafe { IUnknown::from_raw(tag.cast()) };
     // Counted first: the host may release the tag at once on a refusal.
     add(pool, place, bytes);
+    if high {
+        HIGH.fetch_add(bytes, Ordering::Relaxed);
+    }
     // SAFETY: a plain call on a live object; the host takes a reference of
     // its own and releases it when it destroys the object.
     if let Err(e) = unsafe { object.SetPrivateDataInterface(&KEY, &unknown) } {
@@ -254,6 +320,8 @@ struct Tag {
     pool: Pool,
     place: Place,
     bytes: u64,
+    /// Counted in [`HIGH`] too.
+    high: bool,
 }
 
 #[repr(C)]
@@ -297,6 +365,9 @@ impl Tag {
             // SAFETY: the last reference: made by `Box::into_raw` in `tag`.
             let tag = unsafe { Box::from_raw(this.cast::<Tag>()) };
             sub(tag.pool as usize, tag.place as usize, tag.bytes);
+            if tag.high {
+                HIGH.fetch_sub(tag.bytes, Ordering::Relaxed);
+            }
         }
         left
     }
