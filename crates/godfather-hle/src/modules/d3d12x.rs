@@ -19,6 +19,7 @@ extern "system" fn create_device(
 ) -> HRESULT {
     godfather_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
     godfather_gpu::on_failure(host_gpu_failed);
+    godfather_gpu::on_window_gone(super::lifecycle::window_gone);
     device::create(adapter, parameters, iid, out)
 }
 

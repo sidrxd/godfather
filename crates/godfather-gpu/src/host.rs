@@ -1526,6 +1526,61 @@ pub(crate) fn private_resident() -> u64 {
 /// draws nothing at seconds per frame.
 static ON_FAILURE: OnceLock<fn(&str) -> !> = OnceLock::new();
 
+/// What the runtime does when the window the picture is shown in is gone,
+/// destroyed under the title (`godfather-hle`'s life cycle: the title is
+/// suspended and the run ends as a closed window's does).
+static ON_WINDOW_GONE: OnceLock<fn()> = OnceLock::new();
+
+/// Sets what the runtime does when the window the picture is shown in is gone.
+pub fn on_window_gone(end: fn()) {
+    let _ = ON_WINDOW_GONE.set(end);
+}
+
+/// The window the picture is shown in is gone: the run ends, once, the
+/// runtime's way ([`on_window_gone`]), else at once with
+/// `TerminateProcess`.
+///
+/// Never `std::process::exit`: its `ExitProcess` runs every DLL's detach
+/// after the other threads are gone, and Streamline's DLSS frame
+/// generation shuts down in its detach. Doing so crashed inside NVIDIA's
+/// module and left the process unkillable in the driver, holding its
+/// video memory until Windows restarted. `TerminateProcess` runs no detach,
+/// as the life cycle ends a title.
+fn window_gone(hwnd: HWND) {
+    static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if GONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tracing::error!(?hwnd, "present: game window handle is no longer valid; ending the run");
+    match ON_WINDOW_GONE.get() {
+        Some(end) => end(),
+        None => {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            // SAFETY: ends our own process.
+            unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod window_gone_tests {
+    use super::*;
+
+    /// A window destroyed under the title ends the run once, the runtime's
+    /// way (`std::process::exit` here would end this test's process).
+    #[test]
+    fn a_gone_window_ends_the_run_once_the_runtimes_way() {
+        static ENDED: AtomicU32 = AtomicU32::new(0);
+        fn end() {
+            ENDED.fetch_add(1, Ordering::SeqCst);
+        }
+        on_window_gone(end);
+        window_gone(HWND(std::ptr::null_mut()));
+        window_gone(HWND(std::ptr::null_mut()));
+        assert_eq!(ENDED.load(Ordering::SeqCst), 1);
+    }
+}
+
 /// Sets what a host GPU failure does (the runtime's crash report).
 pub fn on_failure(report: fn(&str) -> !) {
     let _ = ON_FAILURE.set(report);
@@ -14688,13 +14743,14 @@ impl Host {
         }
         let p = presenter.as_mut()?;
         // Issue #96: if the HWND was destroyed externally (screensaver / session change / forced
-        // WM_CLOSE), stop cleanly instead of running indefinitely as a headless zombie process.
+        // WM_CLOSE), end the run instead of running indefinitely as a headless zombie process;
+        // nothing more is presented to the dead window meanwhile.
         if !p.hwnd.0.is_null() {
             // SAFETY: Win32 IsWindow accepts any HWND value safely.
             let alive = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(p.hwnd)).as_bool() };
             if !alive {
-                tracing::error!(hwnd = ?p.hwnd, "present: game window handle is no longer valid; exiting");
-                std::process::exit(1);
+                window_gone(p.hwnd);
+                return None;
             }
         }
         if (p.width, p.height, p.format) != (width, height, format) {
