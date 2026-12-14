@@ -168,9 +168,12 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // A user close (close button, Alt+F4, window or taskbar menu); a
-    // console title never sees one, nor a WM_CLOSE from it.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
+    // A user close (close button, Alt+F4, window or taskbar menu) or
+    // another program's (`taskkill` without /f, a script's WM_CLOSE); a
+    // console title never sees one, nor a WM_CLOSE from it. The window is
+    // kept until the process ends: destroyed under the title, it would
+    // only end the run from the present path (`window_gone`).
+    if close_request(hwnd, message, wparam) {
         end_title("window closed", Box::new(|| {}));
         return 0;
     }
@@ -202,6 +205,30 @@ extern "system" fn window_proc(
         let title = std::mem::transmute::<*mut c_void, wm::WNDPROC>(title);
         wm::CallWindowProcW(title, hwnd, message, wparam, lparam)
     }
+}
+
+/// Whether `message` asks `hwnd` to close as a user or another program
+/// does: `SC_CLOSE` (its low four bits are the system's), or a bare
+/// `WM_CLOSE`, which skips it, to a shown top-level window that no other
+/// window owns. A title's other windows (hidden, child, owned,
+/// message-only) keep their `WM_CLOSE`.
+fn close_request(hwnd: HWND, message: u32, wparam: WPARAM) -> bool {
+    match message {
+        wm::WM_SYSCOMMAND => wparam & 0xFFF0 == wm::SC_CLOSE as usize,
+        // SAFETY: these only read about a window, and accept any handle.
+        wm::WM_CLOSE => unsafe {
+            wm::IsWindowVisible(hwnd) != 0
+                && wm::GetAncestor(hwnd, wm::GA_PARENT) == wm::GetDesktopWindow()
+                && wm::GetWindow(hwnd, wm::GW_OWNER).is_null()
+        },
+        _ => false,
+    }
+}
+
+/// The window the title's picture is shown in is gone, destroyed under it
+/// (`godfather_gpu::on_window_gone`): the run ends as a closed window's does.
+pub(crate) fn window_gone() {
+    end_title("window gone", Box::new(|| {}));
 }
 
 /// Suspends the title as the console does when it ends it, runs `then`
@@ -319,5 +346,68 @@ pub(crate) fn module() -> HleModule {
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window of a system class with `style`, under `parent` (null: a
+    /// top-level one), away from the screen; destroy with `DestroyWindow`.
+    fn window(style: u32, parent: HWND) -> HWND {
+        // SAFETY: a system class; the test destroys the window.
+        let hwnd = unsafe {
+            wm::CreateWindowExW(
+                0,
+                w!("STATIC"),
+                std::ptr::null(),
+                style,
+                -32000,
+                -32000,
+                1,
+                1,
+                parent,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        hwnd
+    }
+
+    /// A close from the user or another program is the title's close (a
+    /// bare `WM_CLOSE` would otherwise destroy the window under its frame
+    /// generation); the title's own other windows keep their `WM_CLOSE`.
+    #[test]
+    fn user_and_outside_closes_are_close_requests() {
+        let shown = window(wm::WS_POPUP | wm::WS_VISIBLE, std::ptr::null_mut());
+        let hidden = window(wm::WS_POPUP, std::ptr::null_mut());
+        let child = window(wm::WS_CHILD | wm::WS_VISIBLE, shown);
+        let owned = window(wm::WS_POPUP | wm::WS_VISIBLE, shown);
+        let message_only = window(0, wm::HWND_MESSAGE);
+
+        // The close button, Alt+F4, the window and taskbar menus.
+        assert!(close_request(hidden, wm::WM_SYSCOMMAND, wm::SC_CLOSE as usize));
+        assert!(close_request(shown, wm::WM_SYSCOMMAND, wm::SC_CLOSE as usize | 2));
+        // `taskkill` without /f, a script.
+        assert!(close_request(shown, wm::WM_CLOSE, 0));
+        // The title's own other windows.
+        assert!(!close_request(hidden, wm::WM_CLOSE, 0));
+        assert!(!close_request(child, wm::WM_CLOSE, 0));
+        assert!(!close_request(owned, wm::WM_CLOSE, 0));
+        assert!(!close_request(message_only, wm::WM_CLOSE, 0));
+        // Not closes.
+        assert!(!close_request(shown, wm::WM_SYSCOMMAND, wm::SC_KEYMENU as usize));
+        assert!(!close_request(shown, wm::WM_DESTROY, 0));
+
+        // SAFETY: the windows made above, on this thread (the child and the
+        // owned window go with `shown`).
+        unsafe {
+            wm::DestroyWindow(message_only);
+            wm::DestroyWindow(hidden);
+            wm::DestroyWindow(shown);
+        }
     }
 }
